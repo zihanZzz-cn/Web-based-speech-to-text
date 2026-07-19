@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>实时语音监听</title>
+    <style>
+        /* 简洁的样式 */
+        body { font-family: system-ui, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #f0f2f5; }
+        .container { background: white; padding: 2rem; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 90%; max-width: 600px; text-align: center; }
+        button { background: #4f46e5; color: white; border: none; padding: 12px 24px; border-radius: 8px; font-size: 1rem; cursor: pointer; transition: background 0.2s; }
+        button:hover { background: #4338ca; }
+        button:disabled { background: #9ca3af; cursor: not-allowed; }
+        #transcript { background: #f8fafc; border-radius: 8px; padding: 1rem; min-height: 100px; margin: 1rem 0; text-align: left; white-space: pre-wrap; word-wrap: break-word; border: 1px solid #e2e8f0; }
+        .status { color: #64748b; margin-bottom: 1rem; }
+        .controls { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎤实时语音监听</h1>
+        <div class="status" id="status">点击下方按钮开始监听</div>
+        <div class="controls">
+            <button id="startBtn">开始监听</button>
+            <button id="stopBtn" disabled>停止监听</button>
+            <button id="clearBtn">清空文本</button>
+        </div>
+        <div id="transcript">识别结果将显示在这里...</div>
+        <p style="font-size:0.8rem;color:#94a3b8;">* 基于浏览器 Web Speech API，所有处理均在本地进行  BY ZIHAN</p>
+    </div>
+
+    <script>
+        (function() {
+            const startBtn = document.getElementById('startBtn');
+            const stopBtn = document.getElementById('stopBtn');
+            const clearBtn = document.getElementById('clearBtn');
+            const statusDiv = document.getElementById('status');
+            const transcriptDiv = document.getElementById('transcript');
+
+            let recognition = null;
+            let isListening = false;
+
+            // 检查浏览器是否支持
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                statusDiv.textContent = '❌ 您的浏览器不支持语音识别，请使用 Chrome 或 Edge。';
+                startBtn.disabled = true;
+                return;
+            }
+
+            // 初始化语音识别
+            function initRecognition() {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                recognition = new SpeechRecognition();
+                recognition.lang = 'zh-CN'; // 设置语言为中文
+                recognition.continuous = true; // 持续监听
+                recognition.interimResults = true; // 显示中间结果
+                recognition.maxAlternatives = 1;
+
+                recognition.onstart = function() {
+                    isListening = true;
+                    statusDiv.textContent = '🎙️ 正在监听...';
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
+                };
+
+                recognition.onerror = function(event) {
+                    console.error('识别错误:', event.error);
+                    if (event.error === 'not-allowed') {
+                        statusDiv.textContent = '❌ 无法访问麦克风，请检查权限设置。';
+                    } else if (event.error === 'no-speech') {
+                        // 静音时忽略，保持状态
+                    } else {
+                        statusDiv.textContent = `⚠️ 发生错误: ${event.error}`;
+                    }
+                    // 如果识别因错误停止，重置按钮状态
+                    if (event.error !== 'no-speech' && event.error !== 'aborted') {
+                        resetUI();
+                    }
+                };
+
+                recognition.onend = function() {
+                    // 如果识别结束且我们仍在监听状态（非手动停止），则重新启动
+                    if (isListening) {
+                        try {
+                            recognition.start();
+                        } catch (e) {
+                            // 防止在已经启动的情况下重复启动
+                            console.log('识别已在运行中');
+                        }
+                    } else {
+                        resetUI();
+                    }
+                };
+
+                recognition.onresult = function(event) {
+                    let finalText = '';
+                    let interimText = '';
+                    for (let i = event.resultIndex; i < event.results.length; i++) {
+                        const transcript = event.results[i][0].transcript;
+                        if (event.results[i].isFinal) {
+                            finalText += transcript;
+                        } else {
+                            interimText += transcript;
+                        }
+                    }
+                    // 更新显示：如果有最终结果则追加，否则显示临时结果
+                    if (finalText) {
+                        // 移除可能存在的临时结果占位
+                        let currentText = transcriptDiv.textContent;
+                        if (currentText.includes('(临时)')) {
+                            const lines = currentText.split('\n');
+                            // 移除最后一行临时结果
+                            if (lines.length > 0 && lines[lines.length-1].includes('(临时)')) {
+                                lines.pop();
+                            }
+                            transcriptDiv.textContent = lines.join('\n');
+                        }
+                        transcriptDiv.textContent += (transcriptDiv.textContent ? '\n' : '') + finalText;
+                        // 滚动到底部
+                        transcriptDiv.scrollTop = transcriptDiv.scrollHeight;
+                    } else if (interimText) {
+                        // 显示临时结果，并在末尾标记
+                        let baseText = transcriptDiv.textContent;
+                        // 移除之前的临时结果
+                        const lines = baseText.split('\n');
+                        if (lines.length > 0 && lines[lines.length-1].includes('(临时)')) {
+                            lines.pop();
+                        }
+                        baseText = lines.join('\n');
+                        transcriptDiv.textContent = baseText + (baseText ? '\n' : '') + interimText + ' (临时)';
+                        transcriptDiv.scrollTop = transcriptDiv.scrollHeight;
+                    }
+                };
+            }
+
+            function resetUI() {
+                isListening = false;
+                statusDiv.textContent = '⏹️ 已停止监听';
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                if (recognition) {
+                    try {
+                        recognition.stop();
+                    } catch (e) {}
+                }
+            }
+
+            // 开始监听
+            function startListening() {
+                if (!recognition) {
+                    initRecognition();
+                }
+                if (recognition && !isListening) {
+                    try {
+                        recognition.start();
+                    } catch (e) {
+                        // 如果已经启动，先停止再重新启动
+                        try {
+                            recognition.stop();
+                            setTimeout(() => {
+                                recognition.start();
+                            }, 100);
+                        } catch (err) {
+                            console.error('启动识别失败:', err);
+                            statusDiv.textContent = '❌ 启动失败，请刷新页面重试。';
+                        }
+                    }
+                }
+            }
+
+            // 停止监听
+            function stopListening() {
+                if (recognition && isListening) {
+                    isListening = false;
+                    recognition.stop();
+                    resetUI();
+                }
+            }
+
+            // 清空文本
+            function clearTranscript() {
+                transcriptDiv.textContent = '识别结果将显示在这里...';
+            }
+
+            // 绑定事件
+            startBtn.addEventListener('click', startListening);
+            stopBtn.addEventListener('click', stopListening);
+            clearBtn.addEventListener('click', clearTranscript);
+
+            // 页面加载时初始化
+            initRecognition();
+            // 确保初始状态正确
+            resetUI();
+        })();
+    </script>
+</body>
+</html>
